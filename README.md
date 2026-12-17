@@ -11,8 +11,7 @@ actions are:
 [LocalCodePilot](https://github.com/yige-fei/Local-Code-Pilot) uses it as its **AI Agent** mode.
 
 **Status:** a personal research harness, current to Phase 6D. It is macOS-only, tied to a fixed directory
-layout, and has been tested on one machine. It is not a general-purpose agent framework, and a fresh
-install has not been verified (see [Limitations](#limitations)).
+layout, and has been tested on one machine. It is not a general-purpose agent framework, and independent clean-machine verification remains pending (see [Limitations](#limitations)).
 
 ## Required layout (this release)
 
@@ -44,30 +43,51 @@ The harness derives its parent from its own source path. No root override comes 
 - [Ollama](https://ollama.com) running on `127.0.0.1:11434` with
   `hf.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF:Q4_K_M` (about 2.1 GB). Tested with Ollama 0.40.18.
   See [Model licence](#licences).
-- SamToolkit installed at the path above (`pip install -e .` in its own `.venv`).
+- SamToolkit installed in its own `.venv` using the sibling README’s locked setup.
 - At least 8 GiB free disk before every model call (`resource_guard.py`). LocalCodePilot requires 12 GiB
   free before it starts a run.
 
 ## Setup
 
+On 2026-12-18 we tested a fresh local Git clone and a new, isolated virtual environment
+on the existing Apple Silicon Mac (macOS 14.4.1, python.org Python 3.12.6, pip 24.2).
+The toolbox parent was named `Tool Box`. Use this revision of the repository in a new
+directory. The public default branch may differ. Use public PyPI and no extra indexes.
+This checks installation on one machine. A clean machine, other platforms, real agent
+execution and sandbox enforcement remain unverified for this revision.
+
+To reproduce the checkout from a local repository containing this revision, set
+`SOURCE` to its path, `REV` to the approved commit and `DEST` to a new checkout
+path. Use the fixed sibling directory names for the agent components.
+
 ```bash
-git clone https://github.com/yige-fei/sam-toolkit-mcp.git ~/MCP-Toolbox/sam-toolkit-mcp
-# set up SamToolkit first: see its README
-git clone https://github.com/yige-fei/langchain-harness-lab.git ~/MCP-Toolbox/langchain-harness-lab
-cd ~/MCP-Toolbox/langchain-harness-lab
-/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12 -m venv .venv
-.venv/bin/python -m pip install -r requirements.lock.txt
-.venv/bin/python -m pip install --require-hashes -r search-requirements.lock.txt
-ollama pull hf.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF:Q4_K_M
+git clone --no-local --no-checkout "$SOURCE" "$DEST"
+git -C "$DEST" switch --detach "$REV"
+cd "$DEST"
 ```
+
+Install the sibling SamToolkit revision first using its locked procedure. From the
+`langchain-harness-lab` root, keep the tracked `results/` fixtures in place.
+
+```bash
+/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12 -I -m venv .venv
+.venv/bin/python -m pip install --only-binary=:all: -r requirements.lock.txt
+.venv/bin/python -m pip install --only-binary=:all: --require-hashes -r search-requirements.lock.txt
+.venv/bin/python -m pip check
+```
+
+The primary set covers LangChain, LangChain Core, LangChain Ollama, LangGraph,
+Pydantic, FastMCP and their dependencies. Install the historical lock second for
+offline tests because DDGS also uses Click from the primary set. All 91 versions
+matched. Ten layout and cleanup tests passed. Import and transport construction
+confirmed the fixed sibling workspace without starting MCP. Provision the listed
+model separately for inference.
 
 - `requirements.lock.txt` lists the exact versions of 88 packages, without hashes.
 - `search-requirements.lock.txt` hash-pins `ddgs`, `lxml` and `primp`. These are used only by the
   historical Phase 5A DuckDuckGo probe and its tests.
 - The development environment matches both files exactly.
-- These steps have **not** been re-run on a clean machine.
-
-## Verify (offline, no model, no network)
+- ## Verify (offline, no model, no network)
 
 ```bash
 .venv/bin/python -B -m unittest discover -s tests
@@ -166,9 +186,6 @@ approval card or final text, so **no tool, MCP call or search was executed**. Re
   and execution. The worker allows TCP 443 at OS level and pins Wikipedia in Python.
   Real sandbox verification of relocated layouts remains pending.
 - macOS-only. `sandbox-exec` is deprecated by Apple and could change in a future macOS.
-- Fresh install not verified: no clean-machine install from the lock files or `git clone` has been
-  tested. What has been verified is that a copy containing only the published files passes the full
-  offline test suite, using the existing environment.
 - One model, one tool call per request. No streaming, no file writes, no multi-step plans.
 - The earlier freeze manifests (`phase5b_freeze.txt`, `phase5c_freeze.txt`) no longer match the current
   code, because later phases changed it. `evaluate_5b.py` and `evaluate_5c.py` therefore report changed
