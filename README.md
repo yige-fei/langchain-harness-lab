@@ -16,7 +16,9 @@ install has not been verified (see [Limitations](#limitations)).
 
 ## Required layout (this release)
 
-The paths are hardcoded, so the three repositories must be cloned exactly here:
+Keep the two tool repositories as siblings with the names below. The parent can move.
+LocalCodePilot can live elsewhere and accepts the owner setting `LCP_TOOLBOX_ROOT` at startup.
+The harness derives its parent from its own source path. No root override comes from agent input.
 
 ```
 ~/MCP-Toolbox/sam-toolkit-mcp/          SamToolkit, with its own .venv   (required by this harness)
@@ -24,9 +26,9 @@ The paths are hardcoded, so the three repositories must be cloned exactly here:
 ~/LocalCodePilot/                       optional: the web interface that launches this harness
 ```
 
-| Hardcoded path | Where |
+| Default path | Where |
 |---|---|
-| `~/MCP-Toolbox/sam-toolkit-mcp/.venv/bin/python`, `server.py`, `examples/` | `harness_config.py` (`SAMTOOLKIT_ROOT`), `supervisor_5b.py` (`SAMTOOLKIT_PYTHON`, `WORKSPACE_LABEL`) |
+| `~/MCP-Toolbox/sam-toolkit-mcp/.venv/bin/python`, `server.py`, `examples/` | `runtime_paths.py` (`SAMTOOLKIT_ROOT`), `supervisor_5b.py` (`SAMTOOLKIT_PYTHON`, `WORKSPACE_LABEL`) |
 | `/Library/Frameworks/Python.framework/Versions/3.12` (the python.org installer) | `supervisor_5b.py` (`PYTHON_FRAMEWORK`): the agent and worker sandboxes may execute programs only from there, from this repository's `.venv/bin/python` and from SamToolkit's |
 | this repository's `.venv/bin/python` (relative to the repository) | `supervisor_5b.py` (`PYTHON`), `run_sandboxed.sh` |
 | `results/` inside this repository | supervisor, agent and evaluators (see [`results/README.md`](results/README.md)) |
@@ -157,8 +159,12 @@ approval card or final text, so **no tool, MCP call or search was executed**. Re
 
 ## Limitations
 
-- Hardcoded paths: the layout above and the python.org Python 3.12 location are required. A clone
-  anywhere else does not work.
+- Use canonical, trusted directories. Spaces are supported. Double quotes, backslashes,
+  non-printable characters and symlinked directories are rejected. The two venv Python
+  links must resolve to the python.org 3.12 framework's `bin/python3.12`.
+- The OS profiles permit general file reads. They restrict writes, outbound networking
+  and execution. The worker allows TCP 443 at OS level and pins Wikipedia in Python.
+  Real sandbox verification of relocated layouts remains pending.
 - macOS-only. `sandbox-exec` is deprecated by Apple and could change in a future macOS.
 - Fresh install not verified: no clean-machine install from the lock files or `git clone` has been
   tested. What has been verified is that a copy containing only the published files passes the full

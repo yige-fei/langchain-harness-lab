@@ -34,10 +34,7 @@ NUM_CTX = 4096
 NUM_PREDICT = 256
 SEED = 7
 
-SAMTOOLKIT_ROOT = Path.home() / "MCP-Toolbox" / "sam-toolkit-mcp"
-SAMTOOLKIT_PYTHON = SAMTOOLKIT_ROOT / ".venv" / "bin" / "python"   # server runs in ITS OWN venv
-SAMTOOLKIT_SERVER = SAMTOOLKIT_ROOT / "server.py"
-WORKSPACE = SAMTOOLKIT_ROOT / "examples"
+from runtime_paths import SAMTOOLKIT_ROOT, SAMTOOLKIT_PYTHON, SAMTOOLKIT_SERVER, WORKSPACE
 
 ALLOWED_TOOLS = frozenset({"inspect_python", "inspect_csv"})
 RESULTS_DIR = Path(__file__).resolve().parent / "results"

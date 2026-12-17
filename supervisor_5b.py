@@ -58,11 +58,12 @@ import broker_protocol as bp  # noqa: E402
 import decision_validator_v3 as v3  # noqa: E402
 import wiki_capability as wc  # noqa: E402
 
-PYTHON = LAB / ".venv" / "bin" / "python"
+from runtime_paths import (AGENT_RUN_LOG, PYTHON, PYTHON_FRAMEWORK, SAMTOOLKIT_PYTHON,
+                           WORKSPACE, literal, validate_installation)
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 AGENT_ENTRY = LAB / "agent_5b.py"
 WORKER = LAB / "search_lab" / "wiki_worker.py"
-WORKSPACE_LABEL = str(Path.home() / "MCP-Toolbox" / "sam-toolkit-mcp" / "examples")  # = harness_config.WORKSPACE
+WORKSPACE_LABEL = str(WORKSPACE)
 # Identical to run_sandboxed.sh (agent) and search_lab/run_wiki_sandboxed.sh (search); tests compare them.
 AGENT_PROFILE = ('(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip '
                  '"localhost:11434"))(allow network-outbound (remote unix-socket))')
@@ -73,17 +74,14 @@ SEARCH_PROFILE = ('(version 1)(allow default)(deny network-outbound)(allow netwo
 #   agent : no DNS-resolver socket (the 5B "(remote unix-socket)" allowance is overridden by a later deny),
 #           file writes only to its own run log, and only the Python interpreter may be executed;
 #   worker: no file writes at all, and only the Python interpreter may be executed.
-SAMTOOLKIT_PYTHON = Path.home() / "MCP-Toolbox" / "sam-toolkit-mcp" / ".venv" / "bin" / "python"
-PYTHON_FRAMEWORK = "/Library/Frameworks/Python.framework/Versions/3.12"
-AGENT_RUN_LOG = LAB / "results" / "agent_runs_5b.jsonl"
-_ONLY_PYTHON = (f'(deny process-exec)(allow process-exec (subpath "{PYTHON_FRAMEWORK}") (literal "{PYTHON}")'
-                f' (literal "{SAMTOOLKIT_PYTHON}"))')
+_ONLY_PYTHON = (f'(deny process-exec)(allow process-exec (subpath {literal(PYTHON_FRAMEWORK)}) (literal {literal(PYTHON)})'
+                f' (literal {literal(SAMTOOLKIT_PYTHON)}))')
 AGENT_PROFILE_5C = (AGENT_PROFILE + "(deny network-outbound (remote unix-socket))"
-                    f'(deny file-write*)(allow file-write* (literal "{AGENT_RUN_LOG}") (literal "/dev/null")'
+                    f'(deny file-write*)(allow file-write* (literal {literal(AGENT_RUN_LOG)}) (literal "/dev/null")'
                     ' (literal "/dev/dtracehelper"))' + _ONLY_PYTHON)
 SEARCH_PROFILE_5C = (SEARCH_PROFILE + '(deny file-write*)(allow file-write* (literal "/dev/null")'
                      ' (literal "/dev/dtracehelper"))'
-                     f'(deny process-exec)(allow process-exec (subpath "{PYTHON_FRAMEWORK}") (literal "{PYTHON}"))')
+                     f'(deny process-exec)(allow process-exec (subpath {literal(PYTHON_FRAMEWORK)}) (literal {literal(PYTHON)}))')
 AGENT_ENV = {"PATH": "/usr/bin:/bin", "HOME": str(Path.home()), "LANG": "en_US.UTF-8"}  # no inherited secrets
 WORKER_ENV = {"PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"}  # nothing secret reaches the worker
 MAX_AGENT_MESSAGES = 16                     # approval + search + done needs 3; more is abuse
@@ -250,6 +248,35 @@ class TreeMonitor:
         if self._thread.is_alive():
             self._thread.join(timeout=15)
         return dict(self.seen)
+
+
+class ProbeMonitor(TreeMonitor):
+    """Anchor the probe before communicate() can reap it. Track descendants only."""
+
+    def start(self):
+        tree = process_tree({self.root})
+        self.identity = tree.pop(self.root, None)
+        if self.identity is not None:
+            self.seen.update(tree)
+        return super().start() if self.identity is not None else self
+
+    def _loop(self):
+        while not self._stop.is_set():
+            tree = process_tree({self.root})
+            if tree.pop(self.root, None) != self.identity:
+                return
+            self.seen.update(tree)
+            self._stop.wait(self.interval)
+
+
+def cleanup_probe(probe, monitor):
+    known = monitor.stop() if monitor else {}
+    # communicate() owns reaping. An unreaped child still reserves its PID.
+    # After reap only recorded descendants with matching start times qualify.
+    roots = {probe.pid} if probe.returncode is None else set()
+    if roots or known:
+        kill_tree(roots, known)
+    probe.wait()
 
 
 _LIVE_WORKERS: set[int] = set()     # search workers currently running (killed by cleanup)
@@ -747,11 +774,12 @@ def status_report() -> dict:
                             "critical_level": resource_guard.CRITICAL_PRESSURE}
     except OSError:
         rep["resources"] = {"error": "unreadable"}
-    probe = None
+    probe = monitor = None
     try:
         probe = subprocess.Popen([SANDBOX_EXEC, "-p", AGENT_PROFILE_5C, str(PYTHON), str(PROBE)],
                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                  text=True, env=AGENT_ENV, cwd=str(LAB), start_new_session=True)
+        monitor = ProbeMonitor(probe.pid).start()
         stdout, _ = probe.communicate(timeout=PROBE_TIMEOUT_S)
         lines = stdout.strip().splitlines()
         rep["agent_probe"] = _bounded(json.loads(lines[-1])) if lines and len(stdout) < 65_536 else \
@@ -760,8 +788,7 @@ def status_report() -> dict:
         rep["agent_probe"] = {"ok": False, "error": type(exc).__name__}
     finally:
         if probe is not None:
-            kill_tree({probe.pid})
-            probe.wait()
+            cleanup_probe(probe, monitor)
     return rep
 
 
@@ -792,6 +819,10 @@ def main(argv=None) -> int:
     for fd in (args.control_fd, args.events_fd):
         if fd is not None:
             os.set_inheritable(fd, False)  # never passed on to the agent or the worker
+    try:
+        validate_installation()
+    except (OSError, ValueError, RuntimeError) as exc:
+        p.error(f"invalid agent installation: {exc}")
     if args.status:
         print(json.dumps(status_report()), flush=True)
         return 0
