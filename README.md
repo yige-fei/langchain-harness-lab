@@ -1,7 +1,7 @@
 # langchain-harness-lab
 
 A supervised, local LangGraph agent harness. It lets the local Qwen2.5-Coder 3B model (via Ollama) propose
-**one** read-only action per request. A human must approve that action before anything runs. The possible
+**one** read-only action per request. A human must approve that action before the tool runs. The possible
 actions are:
 
 - one [SamToolkit](https://github.com/yige-fei/sam-toolkit-mcp) file check (`inspect_python` / `inspect_csv`
@@ -10,8 +10,9 @@ actions are:
 
 [LocalCodePilot](https://github.com/yige-fei/Local-Code-Pilot) uses it as its **AI Agent** mode.
 
-**Status:** a personal research harness, current to Phase 6D. It is macOS-only, tied to a fixed directory
-layout, and has been tested on one machine. It is not a general-purpose agent framework, and independent clean-machine verification remains pending (see [Limitations](#limitations)).
+**Experimental portfolio snapshot · R1.4. Full functional acceptance is withheld.**
+The real agent completed a human-approved CSV call. Qwen could not generate its final answer.
+See the [case study, test results, limitations and troubleshooting guide](EVIDENCE.md).
 
 ## Required layout (this release)
 
@@ -41,7 +42,7 @@ The harness derives its parent from its own source path. No root override comes 
   profiles allow program execution only from that location, so other Python builds (Homebrew, pyenv,
   conda) are expected to be refused. This has not been tested.
 - [Ollama](https://ollama.com) running on `127.0.0.1:11434` with
-  `hf.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF:Q4_K_M` (about 2.1 GB). Tested with Ollama 0.40.18.
+  `hf.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF:Q4_K_M` (about 2.1 GB). R1.3 used Ollama 0.40.24.
   See [Model licence](#licences).
 - SamToolkit installed in its own `.venv` using the sibling README’s locked setup.
 - At least 8 GiB free disk before every model call (`resource_guard.py`). LocalCodePilot requires 12 GiB
@@ -53,8 +54,8 @@ On 2026-12-18 we tested a fresh local Git clone and a new, isolated virtual envi
 on the existing Apple Silicon Mac (macOS 14.4.1, python.org Python 3.12.6, pip 24.2).
 The toolbox parent was named `Tool Box`. Use this revision of the repository in a new
 directory. The public default branch may differ. Use public PyPI and no extra indexes.
-This checks installation on one machine. A clean machine, other platforms, real agent
-execution and sandbox enforcement remain unverified for this revision.
+R1.1B verified installation on this one Mac. Later runs exercised real sandbox profiles and
+part of the agent workflow. Independent clean-machine and cross-platform verification remain open.
 
 To reproduce the checkout from a local repository containing this revision, set
 `SOURCE` to its path, `REV` to the approved commit and `DEST` to a new checkout
@@ -86,17 +87,19 @@ model separately for inference.
 - `requirements.lock.txt` lists the exact versions of 88 packages, without hashes.
 - `search-requirements.lock.txt` hash-pins `ddgs`, `lxml` and `primp`. These are used only by the
   historical Phase 5A DuckDuckGo probe and its tests.
-- The development environment matches both files exactly.
-- ## Verify (offline, no model, no network)
+- The R1.1B environment matched both files exactly.
+
+## Verify with local fixtures
 
 ```bash
 .venv/bin/python -B -m unittest discover -s tests
 ```
 
-Result on 2026-11-26: **267 tests OK, 4 skipped**. The four skipped tests only run inside the all-deny
-sandbox, by design. The tests block sockets and use fake models and tools. Some of them start real
-sandboxes and child processes. `test_isolation_5c` writes an `isolation_check_*.json` report into
-`results/`, which is ignored by Git.
+Use a disposable checkout on native macOS. Tests launch child processes, use loopback and the
+local resolver socket, and write local reports in `results/`. In R1.2, discovery ran 278 tests
+with 273 passes, one failure in `test_isolation_5c` and four skips. The four DNS checks passed
+separately in a network-denied sandbox. An already sandboxed parent cannot start the nested
+profiles needed for the ordinary isolation test. Keep failed runs in the record.
 
 Read-only capability report (no model call, tool call or search):
 
@@ -104,14 +107,14 @@ Read-only capability report (no model call, tool call or search):
 .venv/bin/python -I supervisor_5b.py --status
 ```
 
-## Running
+## Optional live use outside the offline checks
 
 ```bash
 .venv/bin/python -I supervisor_5b.py "What functions are in demo.py?" --approval tty
 .venv/bin/python -I supervisor_5b.py "Search Wikipedia for Python programming language." --approval tty
 ```
 
-The supervisor prints an approval card. Nothing runs until you type the card's code. LocalCodePilot starts the
+The supervisor prints an approval card. A tool runs only after a matching grant. The Wikipedia example requires external access and was excluded from R1.3. LocalCodePilot starts the
 supervisor with `--approval pipe --control-fd N --events-fd M` instead; see its
 [architecture document](https://github.com/yige-fei/Local-Code-Pilot/blob/main/docs/ARCHITECTURE.md).
 
@@ -142,6 +145,14 @@ supervisor_5b.py   no sandbox; standard library only; owns approvals; never open
    default the evidence answer quotes each snippet with its own source and adds no generated claims
    (`grounding.py`).
 
+## Current functional evidence
+
+The [R1.3 case study](EVIDENCE.md) separates the original ten cases from three attended cases.
+A validated proposal allows human review. On a file grant the graph checks the proposal ID and
+digest, calls the MCP tool once and requests a Qwen answer. The default evidence mode controls
+Wikipedia answers. It does not disable the file-answer model call. A2 returned correct CSV data
+through the fallback after this model call failed.
+
 ## Evaluation evidence (Phase 6D)
 
 `evaluate_6d.py` ran on a fresh 48-case held-out set, written before any Phase 6D model run (hashes in
@@ -167,7 +178,7 @@ approval card or final text, so **no tool, MCP call or search was executed**. Re
 
 - **Network.** The agent can reach only Ollama on localhost. Only the search worker can reach the internet,
   and only after an approval. The supervisor, which runs unsandboxed as you, uses the standard library
-  only and opens no network connections.
+  only and opens no network connections. The OS allows worker TCP port 443. Python enforces the destination.
 - **Environment.** `harness_config.py` removes `OLLAMA_API_KEY`, `OLLAMA_HOST` and the LangSmith/LangChain
   keys and endpoints, and turns tracing off. Child processes get a minimal environment.
 - **Files.** SamToolkit reads only `.py`/`.csv` files under its `examples/` workspace. Its path checks are
@@ -184,7 +195,7 @@ approval card or final text, so **no tool, MCP call or search was executed**. Re
   links must resolve to the python.org 3.12 framework's `bin/python3.12`.
 - The OS profiles permit general file reads. They restrict writes, outbound networking
   and execution. The worker allows TCP 443 at OS level and pins Wikipedia in Python.
-  Real sandbox verification of relocated layouts remains pending.
+  Relocated checks reproduced intermittent EPERM on the allowed Ollama connection.
 - macOS-only. `sandbox-exec` is deprecated by Apple and could change in a future macOS.
 - One model, one tool call per request. No streaming, no file writes, no multi-step plans.
 - The earlier freeze manifests (`phase5b_freeze.txt`, `phase5c_freeze.txt`) no longer match the current
