@@ -269,6 +269,16 @@ class ProbeMonitor(TreeMonitor):
             self._stop.wait(self.interval)
 
 
+def _close_communication_pipes(proc):
+    """After communicate exits, including timeout or signal, no pipe reader remains."""
+    for stream in (proc.stdin, proc.stdout, proc.stderr):
+        if stream is not None:
+            try:
+                stream.close()
+            except OSError:
+                pass  # a terminated child may have closed the input end
+
+
 def cleanup_probe(probe, monitor):
     known = monitor.stop() if monitor else {}
     # communicate() owns reaping. An unreaped child still reserves its PID.
@@ -277,6 +287,7 @@ def cleanup_probe(probe, monitor):
     if roots or known:
         kill_tree(roots, known)
     probe.wait()
+    _close_communication_pipes(probe)
 
 
 _LIVE_WORKERS: set[int] = set()     # search workers currently running (killed by cleanup)
@@ -398,6 +409,7 @@ def spawn_worker(plan: dict, code: str, on_start: Callable[[int], None] | None =
         else:  # finished: sweep anything it left behind (recorded pids, start times re-checked)
             kill_tree(set(), known)
         _LIVE_WORKERS.discard(proc.pid)
+        _close_communication_pipes(proc)
     lines = stdout.strip().splitlines()
     if len(stdout) > MAX_WORKER_OUTPUT or not lines:
         return {"status": "worker_error", "requests": None, "worker_exit": proc.returncode}
@@ -647,8 +659,10 @@ def pipe_approver(fd: int, timeout_s: float = APPROVAL_TIMEOUT_S) -> Callable[[d
 # --- process plumbing ------------------------------------------------------------------------------
 def _relay(stream, out: Callable[[str], None]) -> None:
     """Show the agent's output with control characters removed and every line marked as agent output."""
-    for line in iter(lambda: stream.readline(8_192), ""):
-        out("agent| " + printable(line.rstrip("\n")))
+    # The reader owns this pipe. A timed-out join must never close it under a live reader.
+    with stream:
+        for line in iter(lambda: stream.readline(8_192), ""):
+            out("agent| " + printable(line.rstrip("\n")))
 
 
 _CLEANING = False

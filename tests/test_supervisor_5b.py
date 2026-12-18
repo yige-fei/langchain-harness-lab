@@ -226,6 +226,7 @@ class SpawnWorker(unittest.TestCase):
 
             def __init__(self, cmd, **kw):
                 test.cmd, test.kw, self.returncode = cmd, kw, None
+                test.streams = self.stdin, self.stdout, self.stderr = (io.StringIO(), io.StringIO(), io.StringIO())
 
             def communicate(self, payload, timeout=None):
                 test.payload, test.timeout = payload, timeout
@@ -265,10 +266,12 @@ class SpawnWorker(unittest.TestCase):
                 self.assertEqual(sv.spawn_worker(plan, "X")["status"], status)
         with self.fake_popen(exc=subprocess.TimeoutExpired("x", 25)):
             self.assertEqual(sv.spawn_worker(plan, "X"), {"status": "worker_timeout", "requests": None})
+            self.assertTrue(all(stream.closed for stream in self.streams))
             self.assertEqual(self.killed, [{999_999_999}, set()])   # the timed-out worker tree is killed
         with self.fake_popen(exc=sv.Interrupted("SIGTERM")):
             with self.assertRaises(sv.Interrupted):
                 sv.spawn_worker(plan, "X")
+            self.assertTrue(all(stream.closed for stream in self.streams))
             self.assertEqual(self.killed, [{999_999_999}])          # interrupted: killed before leaving
         self.assertEqual(sv._LIVE_WORKERS, set())
 
@@ -431,6 +434,17 @@ class Phase5CHardening(unittest.TestCase):
         self.assertEqual((seen["kw"]["stdin"], seen["kw"]["stdout"]), (subprocess.DEVNULL, subprocess.PIPE))
         self.assertIn("--answer-mode", seen["cmd"])
         self.assertEqual(seen["cmd"][seen["cmd"].index("--answer-mode") + 1], "model")
+
+    def test_relay_closes_on_eof_and_output_error(self):
+        stream = io.StringIO("one\ntwo\n")
+        lines = []
+        sv._relay(stream, lines.append)
+        self.assertEqual(lines, ["agent| one", "agent| two"])
+        self.assertTrue(stream.closed)
+        stream = io.StringIO("one\n")
+        with self.assertRaises(BrokenPipeError):
+            sv._relay(stream, mock.Mock(side_effect=BrokenPipeError))
+        self.assertTrue(stream.closed)
 
     def test_agent_output_is_relayed_without_terminal_control_sequences(self):
         hostile = "[agent] hi\x1b[2J\x1b[1A\rAPPROVAL CODE : FAKE1234\u202e\x07\n"

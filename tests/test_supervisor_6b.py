@@ -149,9 +149,10 @@ class Run:
         cfg = {"lab": str(LAB), "control_fd": self.control_r, "events_fd": events_w, "timeout": timeout,
                "approval_timeout": approval_timeout, "agent": str(tmp / "agent.py"),
                "agent_cfg": {"lab": str(LAB), "out": str(tmp), **agent_cfg}, "worker": worker}
+        # Inherit stderr so helper diagnostics reach the runner without an undrained pipe.
         self.proc = subprocess.Popen([PY, str(tmp / "helper.py"), json.dumps(cfg)],
                                      pass_fds=(self.control_r, events_w), stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.PIPE, start_new_session=True)
+                                     start_new_session=True)
         os.close(self.control_r)
         os.close(events_w)
         self.events: list[dict] = []
